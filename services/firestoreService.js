@@ -9,10 +9,7 @@ export const createCandidate = async (candidateData) => {
     hasSpecialIncentive: candidateData.hasSpecialIncentive || false,
     specialIncentiveAmount: candidateData.specialIncentiveAmount || 0,
     specialIncentiveDetail: candidateData.specialIncentiveDetail || "",
-    
-    // NEW: Default reminder schedule (10 AM and 2 PM)
     reminderTimes: [10, 14], 
-
     createdAt: timestamp,
     updatedAt: timestamp,
     status: "Initiated",
@@ -20,8 +17,9 @@ export const createCandidate = async (candidateData) => {
     parsedDetails: null,
     driveFolderId: null,
     driveFolderWebViewLink: null,
-    docStatus: null,
+    docStatus: null, // Will be initialized later
     lastDocReminderAt: null,
+    docsSubmissionNotified: false, // NEW: To track if we sent the "All Docs" email
     verification: {
       panStatus: "Pending",
       aadhaarStatus: "Pending",
@@ -33,7 +31,6 @@ export const createCandidate = async (candidateData) => {
   return docRef.id;
 };
 
-// ... keep other functions (updateCandidate, addLog, getCandidate, etc.) as they were
 export const updateCandidate = async (candidateId, data) => {
   const timestamp = admin.firestore.FieldValue.serverTimestamp();
   await candidatesCollection.doc(candidateId).set(
@@ -59,4 +56,39 @@ export const getCandidate = async (candidateId) => {
   const doc = await candidatesCollection.doc(candidateId).get();
   if (!doc.exists) return null;
   return { id: doc.id, ...doc.data() };
+};
+
+// ✅ FIX: Added this missing function
+export const findCandidatesByEmail = async (email) => {
+  if (!email) return [];
+  // Normalize email to lowercase for better matching
+  const snapshot = await candidatesCollection.where("email", "==", email.trim()).get();
+  
+  // Fallback: If strict match fails, try case-insensitive query (requires client-side filter)
+  if (snapshot.empty) {
+     const all = await candidatesCollection.get();
+     return all.docs
+       .map(doc => ({ id: doc.id, ...doc.data() }))
+       .filter(c => c.email && c.email.toLowerCase() === email.toLowerCase());
+  }
+
+  return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+};
+
+// New Helper: Get logs for system reporting
+export const getSystemLogs = async (fromDate) => {
+    // This is an expensive query in NoSQL, so we iterate candidates
+    const candidates = await getAllCandidates();
+    let aggregatedLogs = [];
+    
+    candidates.forEach(c => {
+        if(c.log) {
+            c.log.forEach(l => {
+                if(new Date(l.timestamp) >= fromDate) {
+                    aggregatedLogs.push({ candidate: c.name, ...l });
+                }
+            });
+        }
+    });
+    return aggregatedLogs;
 };
