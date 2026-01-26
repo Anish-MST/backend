@@ -169,3 +169,6 @@ async function grantFolderAccess(fileId, email) {
     console.error(`❌ Failed to grant Drive access to ${email}:`, error?.message || err.message);
   }
 }
+export const getAuthClient = () => {
+  return googleAuth;
+};
