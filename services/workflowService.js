@@ -70,15 +70,14 @@ export const sendFormalOfferAndDocRequest = async (candidateId, candidate) => {
       driveFolderWebViewLink: webViewLink
     });
 
-    // Updated Subject to mention Sample NDA
     await gmailService.sendMail({
       to: "jamuna@mainstreamtek.com",
-      subject: `Action Required: Upload Unsigned & Sample NDA for ${candidate.name}`,
+      subject: `Action Required: Upload NDA, Beeline & PF Details for ${candidate.name}`,
       html: hrHtml,
       skipCc: true 
     });
 
-    await firestoreService.addLog(candidateId, "Jamuna notified to upload Unsigned and Sample NDA.");
+    await firestoreService.addLog(candidateId, "Jamuna notified to upload NDA and Excel Sheets.");
 
   } catch (error) {
     console.error("❌ Error in HR notification workflow:", error);
@@ -97,7 +96,7 @@ export const resendMail = async (candidateId, mailNumber) => {
         await gmailService.sendMail({ 
           to: candidate.email, 
           subject: "Provisional Offer - Mainstreamtek", 
-          html: buildProvisionalOfferEmail(candidate) 
+          html: buildProvisionalOfferEmail(candidate)
         });
         break;
 
@@ -106,13 +105,11 @@ export const resendMail = async (candidateId, mailNumber) => {
            const hrHtml = buildHRNotificationHtml(candidate);
            await gmailService.sendMail({
              to: "jamuna@mainstreamtek.com",
-             subject: `REMINDER: Drop Unsigned & Sample NDA for ${candidate.name}`,
+             subject: `REMINDER: Drop NDA & Excels for ${candidate.name}`,
              html: hrHtml,
              skipCc: true
            });
-           await firestoreService.addLog(candidateId, "Resent NDA/Sample upload reminder to HR.");
         } else if (candidate.status === "NDA & Docs Pending") {
-          await firestoreService.updateCandidate(candidateId, { lastDocReminderAt: new Date().toISOString() });
           const htmlReminder = buildCandidateDashboardHtml(candidate, candidate.docStatus);
           await gmailService.sendMail({ 
             to: candidate.email, 
@@ -120,7 +117,6 @@ export const resendMail = async (candidateId, mailNumber) => {
             html: htmlReminder,
             skipCc: true
           });
-          await firestoreService.addLog(candidateId, "Resent document dashboard to candidate.");
         }
         break;
 

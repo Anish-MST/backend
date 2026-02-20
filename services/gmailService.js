@@ -1,29 +1,25 @@
 import { google } from "googleapis";
 import { googleAuth } from "../config/googleAuth.js";
-import { geminiGenerateReply } from "./geminiService.js"; // Only used for JSON extraction now
+import { geminiGenerateReply } from "./geminiService.js"; 
 import * as firestoreService from "./firestoreService.js";
 import { requestCandidateDocuments, sendFormalOfferAndDocRequest } from "./workflowService.js";
 import { TEXT_SIGNATURE } from "./provisionalOfferBuilder.js";
 
 const gmail = google.gmail({ version: "v1", auth: googleAuth });
 
-// The specific list of people to CC on all automated emails
-const CC_EMAILS = "anish@mainstreamtek.com, jamuna@mainstreamtek.com, akshata@mainstreamtek.com, suresh@mainstreamtek.com, vidya.rajesh@mainstreamtek.com, careers@mainstreamtek.com";
+// CHANGED: Removed Anish from CC list
+const CC_EMAILS = "jamuna@mainstreamtek.com, akshata@mainstreamtek.com, suresh@mainstreamtek.com, vidya.rajesh@mainstreamtek.com, careers@mainstreamtek.com";
 
-// Keywords to detect simple acceptance if JSON extraction fails
+// NEW: Added Anish to BCC
+const BCC_EMAIL = "anish@mainstreamtek.com";
+
 const ACCEPTANCE_KEYWORDS = ["i accept", "i agree", "i confirm", "joining", "yes, i accept", "proceed"];
 
-/**
- * Helper: Extract clean email address from "Name <email@domain.com>" format
- */
 function extractEmailAddress(raw) {
   const match = raw?.match(/<(.+)>/);
   return match ? match[1] : raw;
 }
 
-/**
- * Helper: specific logic to get clean text body from Gmail payload
- */
 function getEmailBody(payload) {
   if (!payload) return "";
   if (payload.body?.data) return Buffer.from(payload.body.data, "base64").toString("utf-8");
@@ -38,17 +34,16 @@ function getEmailBody(payload) {
 }
 
 /**
- * Send a standard email (Text or HTML)
+ * Send a standard email (Text or HTML) - Now supports BCC
  */
 export async function sendMail({ to, subject, text, html, skipCc = false }) {
-  // If HTML is provided, we assume the signature is inside the HTML.
-  // If Text is provided, we append the text signature.
   const finalContent = html ? html : `${text}${TEXT_SIGNATURE}`;
   const contentType = html ? 'text/html' : 'text/plain';
 
   const messageParts = [
     `To: ${to}`,
     ...(!skipCc ? [`Cc: ${CC_EMAILS}`] : []),
+    `Bcc: ${BCC_EMAIL}`, // Added BCC
     `Subject: ${subject}`,
     "MIME-Version: 1.0",
     `Content-Type: ${contentType}; charset="UTF-8"`,
@@ -61,30 +56,38 @@ export async function sendMail({ to, subject, text, html, skipCc = false }) {
 }
 
 /**
- * Send an email with PDF attachments
+ * Send an email with Attachments - Now supports BCC
  */
 export async function sendMailWithAttachments({ to, subject, body, attachments }) {
   const boundary = "foo_bar_baz";
+  // We use HTML body for attachments emails now to support rich text
   const bodyWithSig = body + TEXT_SIGNATURE;
 
   let messageParts = [
     `To: ${to}`, 
     `Cc: ${CC_EMAILS}`, 
+    `Bcc: ${BCC_EMAIL}`, // Added BCC
     `Subject: ${subject}`,
     "MIME-Version: 1.0", 
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
     "", 
     `--${boundary}`, 
-    'Content-Type: text/plain; charset="UTF-8"', 
+    'Content-Type: text/html; charset="UTF-8"', 
     "", 
     bodyWithSig, 
     ""
   ];
 
   attachments.forEach(att => {
+    // Determine MIME type (PDF vs Excel)
+    let mimeType = "application/pdf";
+    if (att.name.endsWith(".xlsx") || att.name.endsWith(".xls")) {
+      mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    }
+
     messageParts.push(
       `--${boundary}`, 
-      `Content-Type: application/pdf; name="${att.name}"`, 
+      `Content-Type: ${mimeType}; name="${att.name}"`, 
       "Content-Transfer-Encoding: base64", 
       `Content-Disposition: attachment; filename="${att.name}"`, 
       "", 
@@ -98,15 +101,13 @@ export async function sendMailWithAttachments({ to, subject, body, attachments }
   await gmail.users.messages.send({ userId: "me", requestBody: { raw } });
 }
 
-/**
- * Helper to reply to a thread (Used internally if needed, though auto-reply is off)
- */
 async function replyToMail(mail, body) {
   const to = extractEmailAddress(mail.from);
   const subject = mail.subject.startsWith("Re:") ? mail.subject : `Re: ${mail.subject}`;
   const messageParts = [
     `To: ${to}`, 
     `Cc: ${CC_EMAILS}`, 
+    `Bcc: ${BCC_EMAIL}`,
     `Subject: ${subject}`, 
     "MIME-Version: 1.0", 
     "Content-Type: text/plain; charset=utf-8", 
@@ -117,10 +118,6 @@ async function replyToMail(mail, body) {
   await gmail.users.messages.send({ userId: "me", requestBody: { raw, threadId: mail.threadId } });
 }
 
-/**
- * Uses Gemini to extract specific JSON data from the email body
- * Used when a candidate replies with "Name: X, Location: Y..."
- */
 async function extractCandidateDetailsAI(emailBody) {
   const prompt = `Extract JSON: name, location, address, dateOfJoining, noticePeriod\nEmail: "${emailBody}"`;
   const aiResponse = await geminiGenerateReply("system", "extract_json", prompt);
@@ -130,13 +127,6 @@ async function extractCandidateDetailsAI(emailBody) {
   } catch { return null; }
 }
 
-/**
- * 🔄 MAIN LOOP: Process Unread Mails
- * - Checks for Candidate Responses
- * - Parses Acceptance / Details
- * - Triggers Workflow Steps
- * - DOES NOT Auto-Reply to general queries
- */
 export async function autoReplyToNewMails() {
   const res = await gmail.users.messages.list({ userId: "me", labelIds: ["INBOX"], q: "is:unread" });
   if (!res.data.messages) return;
@@ -147,28 +137,20 @@ export async function autoReplyToNewMails() {
       const fromEmail = extractEmailAddress(full.data.payload.headers.find(h => h.name === "From")?.value);
       const emailBody = getEmailBody(full.data.payload) || full.data.snippet;
       
-      // 1. Find if this email belongs to an existing candidate
       const candidates = await firestoreService.findCandidatesByEmail(fromEmail);
       let handled = false;
 
       for (const candidate of candidates) {
-        
-        // Scenario A: Candidate is replying to Provisional Offer with Details
         if (candidate.offerReplyStatus === "pending") {
           const extracted = await extractCandidateDetailsAI(emailBody);
-          
-          // If Gemini successfully found a Date of Joining, we assume it's a valid acceptance
           if (extracted?.dateOfJoining) {
             console.log(`✅ Extracted details for ${candidate.name}. Moving to Formal Offer.`);
-            
             await firestoreService.updateCandidate(candidate.id, { 
               parsedDetails: extracted, 
               offerReplyStatus: "accepted", 
               status: "Details Received", 
               dateOfJoining: extracted.dateOfJoining 
             });
-
-            // Trigger the next step: Create Folder, Notify HR
             await sendFormalOfferAndDocRequest(candidate.id, candidate);
             handled = true; 
             break;
@@ -176,34 +158,23 @@ export async function autoReplyToNewMails() {
         }
       }
 
-      // Scenario B: Simple Acceptance (No JSON extracted, but keywords present)
       if (!handled && candidates.length > 0) {
         const candidate = candidates[0];
         if (ACCEPTANCE_KEYWORDS.some(k => emailBody.toLowerCase().includes(k))) {
           console.log(`✅ Detected acceptance keyword for ${candidate.name}.`);
-          
-          // Trigger document request / folder creation
           await requestCandidateDocuments(candidate.id, candidate);
           handled = true;
         }
       }
 
-      // 🛑 NOTE: General Auto-Reply is REMOVED. 
-      // Unhandled emails are simply marked as read and left for humans.
-
-      // Mark the message as read so we don't process it infinitely
       await gmail.users.messages.modify({ userId: "me", id: msg.id, requestBody: { removeLabelIds: ["UNREAD"] } });
-      
     } catch (err) { 
       console.error("❌ Mail processing error:", err.message); 
     }
   }
 }
 
-/**
- * Start the background polling loop
- */
 export function startAutoReplyLoop() {
   autoReplyToNewMails();
-  setInterval(autoReplyToNewMails, 60_000); // Check every 60 seconds
+  setInterval(autoReplyToNewMails, 60_000); 
 }
