@@ -71,11 +71,10 @@ export const initDocumentReminderCron = () => {
 
 /**
  * UPDATED: Checks for NDA + Beeline Excel + PF/HR Excel
- * and sends email with all 3 attachments.
+ * and sends email with all 3 attachments and detailed instructions.
  */
 async function checkHRUpload(candidate) {
-    // Fetches all files (assuming driveService.listFiles returns non-PDFs too)
-    // If not, use drive.files.list via driveService to get everything
+    // Fetches all files 
     const files = await driveService.listFiles(candidate.driveFolderId); 
     
     // 1. Find the 3 required documents
@@ -89,7 +88,6 @@ async function checkHRUpload(candidate) {
       
       try {
         // Download files to buffer
-        // Note: You may need to ensure `driveService.getFileBuffer` exists or implement it using google drive stream
         const ndaBuffer = await driveService.getFileBuffer(ndaFile.id);
         const beelineBuffer = await driveService.getFileBuffer(beelineFile.id);
         const pfBuffer = await driveService.getFileBuffer(pfFile.id);
@@ -113,28 +111,55 @@ async function checkHRUpload(candidate) {
         });
 
         const emailBody = `
-          <h3>Action Required: Onboarding Documents</h3>
-          <p>Dear ${candidate.name},</p>
-          <p>Please find attached the following documents required for your onboarding:</p>
-          <ol>
-            <li><strong>Non-Disclosure Agreement (NDA):</strong> Please sign and upload the scanned copy.</li>
-            <li><strong>Beeline Details Sheet:</strong> Please fill in the Excel file and upload it.</li>
-            <li><strong>PF & HR Format Sheet:</strong> Please fill in the Excel file and upload it.</li>
-          </ol>
-          <p>You can upload the signed NDA, filled Excel sheets, and other required documents (Aadhaar, PAN, etc.) to your secure folder here:</p>
-          <p><a href="${candidate.driveFolderWebViewLink}" style="background-color: #007bff; color: white; padding: 10px 15px; text-decoration: none; border-radius: 5px;">Upload Documents</a></p>
-          <p>Thank you,<br>HR Team</p>
+          <div style="font-family: Arial, sans-serif; color: #333; line-height: 1.6;">
+            <h3>Action Required: Submission of Onboarding Documents</h3>
+            <p>Dear ${candidate.name},</p>
+            <p>Welcome to the onboarding process! To proceed with your verification, please complete the steps below.</p>
+            
+            <p style="background-color: #f8f9fa; padding: 10px; border-left: 4px solid #0056b3;">
+              <strong>⚠️ Important:</strong> Please ensure all uploaded documents are in <strong>PDF format</strong>.
+            </p>
+
+            <h4>Step 1: Action Required on Attached Files</h4>
+            <p>We have attached three files to this email. Please download and action them as follows:</p>
+            <ul>
+              <li><strong>Non-Disclosure Agreement (NDA):</strong> Print, Sign, Scan, and upload as a <strong>PDF</strong>.</li>
+              <li><strong>Beeline Details Sheet:</strong> Fill in the required details and upload the file.</li>
+              <li><strong>PF & HR Format Sheet:</strong> Fill in the required details and upload the file.</li>
+            </ul>
+
+            <h4>Step 2: Mandatory Documents to Upload</h4>
+            <p>Please gather and upload clear copies of the following documents. These <strong>must be in PDF format</strong>:</p>
+            <ul>
+              <li><strong>Aadhaar Card</strong> (Front & Back combined in one PDF)</li>
+              <li><strong>PAN Card</strong></li>
+              <li><strong>Educational Certificates</strong> (Highest Degree / Consolidated Marksheet)</li>
+              <li><strong>Passport Size Photograph</strong> (PDF or High-quality Image)</li>
+            </ul>
+
+            <h4>Step 3: Where to Upload</h4>
+            <p>Please upload all the documents (Signed NDA, Filled Excels, and Personal Docs) to your secure folder link below:</p>
+            
+            <p style="margin: 20px 0;">
+              <a href="${candidate.driveFolderWebViewLink}" style="background-color: #0056b3; color: white; padding: 12px 20px; text-decoration: none; border-radius: 4px; font-weight: bold;">
+                📂 Upload Documents Here
+              </a>
+            </p>
+
+            <p>Once all documents are uploaded, our HR team will review them and proceed with the final offer release.</p>
+            <p>Best Regards,<br>HR Team | Mainstreamtek</p>
+          </div>
         `;
         
         // Send email with all 3 attachments
         await gmailService.sendMailWithAttachments({
           to: candidate.email,
-          subject: "Action Required: NDA & Onboarding Forms - Mainstreamtek",
+          subject: "Action Required: NDA & Onboarding Documents - Mainstreamtek",
           body: emailBody,
           attachments: attachments
         });
         
-        await firestoreService.addLog(candidate.id, "Sent NDA, Beeline & PF sheets to candidate.");
+        await firestoreService.addLog(candidate.id, "Sent NDA, Beeline & PF sheets with detailed instructions.");
       } catch (err) {
         console.error(`Error downloading/sending files for ${candidate.name}:`, err);
       }
@@ -164,7 +189,7 @@ async function processCandidateVerification(candidate, sendReminder = false) {
             await gmailService.sendMail({
                 to: "vidya.rajesh@mainstreamtek.com, day1ai@mainstreamtek.com",
                 subject: `ACTION: Documents Submitted by ${candidate.name}`,
-                html: `<h3>Candidate Document Submission Complete</h3><p>Review required.</p>`,
+                html: `<h3>Candidate Document Submission Complete</h3><p>Review required for ${candidate.name}. All PDF documents have been uploaded.</p>`,
                 skipCc: true
             });
             await firestoreService.updateCandidate(candidate.id, { 
