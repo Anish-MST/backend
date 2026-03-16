@@ -6,7 +6,6 @@ import { sendFormalOfferAndDocRequest } from "../services/workflowService.js";
 
 const router = express.Router();
 
-// 3. Removed Passbook from schema
 const INITIAL_DOC_STATUS = {
   aadhaar: { name: "Aadhaar Card", uploaded: false, verified: false, specialApproval: false },
   pan: { name: "PAN Card", uploaded: false, verified: false, specialApproval: false },
@@ -33,7 +32,7 @@ router.get("/files/:folderId", async (req, res) => {
 
 /**
  * ✅ POST /update-doc-status
- * Updates Firestore when HR toggles 'Verified' or 'Special Approval'
+ * Updates Firestore when HR toggles 'Verified' or 'Special Approval' manually
  */
 router.post("/update-doc-status", async (req, res) => {
   const { candidateId, docKey, field, value } = req.body;
@@ -47,14 +46,12 @@ router.post("/update-doc-status", async (req, res) => {
     if (!candidate) return res.status(404).json({ error: "Candidate not found" });
 
     const docStatus = candidate.docStatus || JSON.parse(JSON.stringify(INITIAL_DOC_STATUS));
-
     if (!docStatus[docKey]) return res.status(400).json({ error: "Invalid document key" });
     
-    // Update the specific field (verified or specialApproval)
     docStatus[docKey][field] = value;
 
     await firestoreService.updateCandidate(candidateId, { docStatus });
-    await firestoreService.addLog(candidateId, `HR updated ${docKey} → ${field}: ${value}`);
+    await firestoreService.addLog(candidateId, `HR manually updated ${docKey} → ${field}: ${value}`);
 
     res.json({ success: true, docStatus });
   } catch (err) {
@@ -75,8 +72,6 @@ router.post("/resend-mail", async (req, res) => {
     if (!candidate) return res.status(404).json({ error: "Candidate not found" });
 
     if (mailNumber === 1) {
-      // Re-send the initial request for details / Provisional Offer
-      // You can use gmailService.sendMail directly here
       await gmailService.sendMail({
         to: candidate.email,
         subject: `Reminder: Provisional Offer for ${candidate.role}`,
@@ -85,8 +80,6 @@ router.post("/resend-mail", async (req, res) => {
       await firestoreService.addLog(candidateId, "Resent Mail #1: Provisional Offer Reminder");
 
     } else if (mailNumber === 2) {
-      // Re-send the Formal Offer and Drive Folder Access
-      // This uses the workflowService function imported above
       await sendFormalOfferAndDocRequest(candidateId, candidate);
       await firestoreService.addLog(candidateId, "Resent Mail #2: Formal Offer & Drive Access Link");
     }
@@ -100,7 +93,7 @@ router.post("/resend-mail", async (req, res) => {
 
 /**
  * 🔄 POST /sync-drive-state
- * Forces a refresh of the 'uploaded' status by scanning Drive folder
+ * KEYWORD MATCHING WORKFLOW: Scans Drive folder, marks docs as uploaded & verified if keywords match.
  */
 router.post("/sync-drive-state", async (req, res) => {
   const { candidateId } = req.body;
@@ -111,7 +104,7 @@ router.post("/sync-drive-state", async (req, res) => {
     const driveFiles = await driveService.listPdfFiles(candidate.driveFolderId);
     const docStatus = candidate.docStatus || JSON.parse(JSON.stringify(INITIAL_DOC_STATUS));
     
-    // 3. Removed Passbook from keywords
+    // Keywords for matching files
     const DOC_KEYWORDS = {
       aadhaar: ["aadhaar", "adhar", "uid"],
       pan: ["pan", "pancard"],
@@ -119,23 +112,44 @@ router.post("/sync-drive-state", async (req, res) => {
       photo: ["photo", "passport", "selfie"]
     };
 
+    let allDocsVerified = true;
+
     Object.keys(DOC_KEYWORDS).forEach(key => {
-      const exists = driveFiles.some(file => 
+      // Check if any file name includes any of the keywords for this doc type
+      const isMatched = driveFiles.some(file => 
         DOC_KEYWORDS[key].some(k => file.name.toLowerCase().includes(k))
       );
-      docStatus[key].uploaded = exists;
+      
+      if (isMatched) {
+        docStatus[key].uploaded = true;
+        docStatus[key].verified = true; // Automatically verify on keyword match
+      }
+
+      // If a document is neither verified nor has special approval, we aren't done yet
+      if (!docStatus[key].verified && !docStatus[key].specialApproval) {
+        allDocsVerified = false;
+      }
     });
 
-    await firestoreService.updateCandidate(candidateId, { docStatus });
-    await firestoreService.addLog(candidateId, "Manual Drive Sync Triggered");
+    const updates = { docStatus };
+    
+    // Optional: Auto-progress status if all documents are now verified
+    if (allDocsVerified && candidate.status === "NDA & Docs Pending") {
+      updates.status = "Documents Verified";
+    }
 
-    res.json({ success: true, docStatus, files: driveFiles });
+    await firestoreService.updateCandidate(candidateId, updates);
+    await firestoreService.addLog(candidateId, `Drive Sync: Keyword matched documents. All Verified: ${allDocsVerified}`);
+
+    res.json({ success: true, docStatus, files: driveFiles, allDocsVerified });
   } catch (err) {
+    console.error("❌ Sync drive error:", err);
     res.status(500).json({ error: "Failed to sync drive" });
   }
 });
+
 /**
- * 5. POST /release-offer-letter
+ * 💌 POST /release-offer-letter
  * Scans drive for MST Offer Letter & Agreement and sends them to candidate.
  */
 router.post("/release-offer-letter", async (req, res) => {
@@ -146,7 +160,6 @@ router.post("/release-offer-letter", async (req, res) => {
 
     const files = await driveService.listPdfFiles(candidate.driveFolderId);
     
-    // Naming logic: Search for suffixes
     const offerLetterFile = files.find(f => f.name.includes("_Offer_Letter_MST"));
     const agreementFile = files.find(f => f.name.includes("_EMPLOYMENT_AGREEMENT_MST"));
 
@@ -175,10 +188,11 @@ router.post("/release-offer-letter", async (req, res) => {
 
     res.json({ success: true, message: "Offer letter and documents released successfully!" });
   } catch (err) {
-    console.error("Release error:", err);
+    console.error("❌ Release error:", err);
     res.status(500).json({ error: "Failed to release offer documents." });
   }
 });
+
 /**
  * 🚀 POST /finalize-onboarding
  * Moves candidate to the final status
@@ -203,16 +217,20 @@ router.post("/override-status", async (req, res) => {
     await firestoreService.updateCandidate(candidateId, { status: newStatus });
     await firestoreService.addLog(candidateId, `MANUAL OVERRIDE: Status changed to ${newStatus}`);
     res.json({ success: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { 
+    res.status(500).json({ error: err.message }); 
+  }
 });
 
 router.post("/update-reminders", async (req, res) => {
-  const { candidateId, reminderTimes } = req.body; // Array of hours e.g. [9, 13, 17]
+  const { candidateId, reminderTimes } = req.body; 
   try {
     await firestoreService.updateCandidate(candidateId, { reminderTimes });
     await firestoreService.addLog(candidateId, `Reminder schedule updated to: ${reminderTimes.join(", ")}:00`);
     res.json({ success: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { 
+    res.status(500).json({ error: err.message }); 
+  }
 });
 
 export default router;

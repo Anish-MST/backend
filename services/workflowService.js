@@ -10,9 +10,7 @@ import * as pdfService from './pdfService.js';
 import dotenv from 'dotenv';
 dotenv.config();
 
-export const ensureValidAccessToken = async () => {
-  return true;
-};
+export const ensureValidAccessToken = async () => { return true; };
 
 export const startOnboardingWorkflow = async (candidateData) => {
   const candidateId = await firestoreService.createCandidate(candidateData);
@@ -49,14 +47,19 @@ export const sendFormalOfferAndDocRequest = async (candidateId, candidate) => {
     let folderId = candidate.driveFolderId;
 
     if (!webViewLink) {
-      const folder = await driveService.createCandidateFolder(
-        candidateId, 
-        candidate.name, 
-        "System_Admin", 
-        candidate.email
-      );
-      folderId = folder.id;
-      webViewLink = folder.webViewLink;
+      try {
+        const folder = await driveService.createCandidateFolder(
+          candidateId, 
+          candidate.name, 
+          "System_Admin", 
+          candidate.email
+        );
+        folderId = folder.id;
+        webViewLink = folder.webViewLink;
+      } catch (folderErr) {
+        console.error(`❌ Drive Folder generation failed for ${candidate.name}:`, folderErr.message);
+        throw new Error("Folder Creation Failed");
+      }
     }
 
     await firestoreService.updateCandidate(candidateId, {
@@ -70,6 +73,7 @@ export const sendFormalOfferAndDocRequest = async (candidateId, candidate) => {
       driveFolderWebViewLink: webViewLink
     });
 
+    // Notify HR - Uses proper try/catch and sanitized names from our upgraded gmail service 
     await gmailService.sendMail({
       to: "jamuna@mainstreamtek.com",
       subject: `Action Required: Upload NDA, Beeline & PF Details for ${candidate.name}`,

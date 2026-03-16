@@ -13,11 +13,16 @@ const REQUIRED_DOCS_CONFIG = {
   photo: { name: "Passport Photo", keys: ["photo", "passport", "selfie"] }
 };
 
+let isMinuteCronRunning = false;
+let isHourlyCronRunning = false;
+
 export const initDocumentReminderCron = () => {
   console.log(`⏰ Cron Job Active: Monitoring HR Uploads & Candidate Reminders.`);
 
-  // 1. FAST CHECK (EVERY MINUTE) - CHECKS FOR HR DOCS & UPDATES STATUS
+  // 1. FAST CHECK (EVERY MINUTE)
   cron.schedule("* * * * *", async () => {
+    if (isMinuteCronRunning) return; // Prevent cron overlap
+    isMinuteCronRunning = true;
     try {
       const candidates = await firestoreService.getAllCandidates();
       
@@ -30,64 +35,59 @@ export const initDocumentReminderCron = () => {
            await processCandidateVerification(candidate, false); 
         }
       }
-    } catch (error) { console.error("❌ Minute Cron Error:", error.message); }
+    } catch (error) { 
+      console.error("❌ Minute Cron Error:", error.message); 
+    } finally {
+      isMinuteCronRunning = false;
+    }
   });
 
-  // 2. HOURLY CHECK (REMINDERS ONLY)
+  // 2. HOURLY CHECK
   cron.schedule("0 * * * *", async () => {
+    if (isHourlyCronRunning) return; // Prevent cron overlap
+    isHourlyCronRunning = true;
     try {
       const now = new Date();
-      const istDateString = now.toLocaleString("en-US", { timeZone: "Asia/Kolkata" });
-      const istDate = new Date(istDateString);
-      const currentHour = istDate.getHours();
+      const currentHour = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Kolkata" })).getHours();
 
       const candidates = await firestoreService.getAllCandidates();
-      
       for (const candidate of candidates) {
         if (!candidate.driveFolderId || candidate.status === "Onboarded") continue;
 
         const schedule = candidate.reminderTimes || [10, 14]; 
-
         if (schedule.includes(currentHour)) {
           if (candidate.status === "NDA & Docs Pending" || candidate.status === "Docs Partially Uploaded") {
              await processCandidateVerification(candidate, true); 
           }
         }
       }
-    } catch (error) { console.error("❌ Hourly Reminder Cron Error:", error.message); }
+    } catch (error) { 
+      console.error("❌ Hourly Reminder Cron Error:", error.message); 
+    } finally {
+      isHourlyCronRunning = false;
+    }
   });
 
   // 3. DAILY AUDIT REPORT
   cron.schedule("59 23 * * *", async () => {
-    try {
-      await performDailyFeatureAudit();
-    } catch (err) { console.error("Report Error:", err); }
+    try { await performDailyFeatureAudit(); } catch (err) { console.error("Report Error:", err); }
   });
 };
 
-// ------------------------------------------------------------------
-// HELPER FUNCTIONS
-// ------------------------------------------------------------------
-
-/**
- * UPDATED: Checks for NDA + Beeline Excel + PF/HR Excel
- * and sends email with all 3 attachments and detailed instructions.
- */
 async function checkHRUpload(candidate) {
-    // Fetches all files 
     const files = await driveService.listFiles(candidate.driveFolderId); 
     
-    // 1. Find the 3 required documents
     const ndaFile = files.find(f => f.name.toLowerCase().includes("nda") && !f.name.toLowerCase().includes("signed"));
     const beelineFile = files.find(f => f.name.toLowerCase().includes("beeline") && (f.name.endsWith(".xlsx") || f.name.endsWith(".xls")));
     const pfFile = files.find(f => (f.name.toLowerCase().includes("pf") || f.name.toLowerCase().includes("hr")) && (f.name.endsWith(".xlsx") || f.name.endsWith(".xls")));
     
-    // Only proceed if ALL 3 files are present
     if (ndaFile && beelineFile && pfFile) {
       console.log(`✅ All HR docs found for ${candidate.name}. Downloading & Sending...`);
       
+      // TEMPORARY STATUS: Lock it eagerly so the next minute's cron job ignores this candidate
+      await firestoreService.updateCandidate(candidate.id, { status: "Processing HR Docs" });
+      
       try {
-        // Download files to buffer
         const ndaBuffer = await driveService.getFileBuffer(ndaFile.id);
         const beelineBuffer = await driveService.getFileBuffer(beelineFile.id);
         const pfBuffer = await driveService.getFileBuffer(pfFile.id);
@@ -98,7 +98,6 @@ async function checkHRUpload(candidate) {
           { name: pfFile.name, buffer: pfBuffer }
         ];
 
-        // Initialize Doc Status
         const initialStatus = {};
         Object.keys(REQUIRED_DOCS_CONFIG).forEach(key => {
           initialStatus[key] = { name: REQUIRED_DOCS_CONFIG[key].name, uploaded: false, verified: false };
@@ -115,11 +114,9 @@ async function checkHRUpload(candidate) {
             <h3>Action Required: Submission of Onboarding Documents</h3>
             <p>Dear ${candidate.name},</p>
             <p>Welcome to the onboarding process! To proceed with your verification, please complete the steps below.</p>
-            
             <p style="background-color: #f8f9fa; padding: 10px; border-left: 4px solid #0056b3;">
               <strong>⚠️ Important:</strong> Please ensure all uploaded documents are in <strong>PDF format</strong>.
             </p>
-
             <h4>Step 1: Action Required on Attached Files</h4>
             <p>We have attached three files to this email. Please download and action them as follows:</p>
             <ul>
@@ -127,7 +124,6 @@ async function checkHRUpload(candidate) {
               <li><strong>Beeline Details Sheet:</strong> Fill in the required details and upload the file.</li>
               <li><strong>PF & HR Format Sheet:</strong> Fill in the required details and upload the file.</li>
             </ul>
-
             <h4>Step 2: Mandatory Documents to Upload</h4>
             <p>Please gather and upload clear copies of the following documents. These <strong>must be in PDF format</strong>:</p>
             <ul>
@@ -136,22 +132,17 @@ async function checkHRUpload(candidate) {
               <li><strong>Educational Certificates</strong> (Highest Degree / Consolidated Marksheet)</li>
               <li><strong>Passport Size Photograph</strong> (PDF or High-quality Image)</li>
             </ul>
-
             <h4>Step 3: Where to Upload</h4>
             <p>Please upload all the documents (Signed NDA, Filled Excels, and Personal Docs) to your secure folder link below:</p>
-            
             <p style="margin: 20px 0;">
               <a href="${candidate.driveFolderWebViewLink}" style="background-color: #0056b3; color: white; padding: 12px 20px; text-decoration: none; border-radius: 4px; font-weight: bold;">
                 📂 Upload Documents Here
               </a>
             </p>
-
             <p>Once all documents are uploaded, our HR team will review them and proceed with the final offer release.</p>
-            <p>Best Regards,<br>HR Team | Mainstreamtek</p>
           </div>
         `;
         
-        // Send email with all 3 attachments
         await gmailService.sendMailWithAttachments({
           to: candidate.email,
           subject: "Action Required: NDA & Onboarding Documents - Mainstreamtek",
@@ -162,6 +153,8 @@ async function checkHRUpload(candidate) {
         await firestoreService.addLog(candidate.id, "Sent NDA, Beeline & PF sheets with detailed instructions.");
       } catch (err) {
         console.error(`Error downloading/sending files for ${candidate.name}:`, err);
+        // ROLLBACK on Failure so cron retries downloading properly later
+        await firestoreService.updateCandidate(candidate.id, { status: "Waiting for HR NDA" });
       }
     }
 }
@@ -218,7 +211,6 @@ async function processCandidateVerification(candidate, sendReminder = false) {
               status: "Docs Partially Uploaded",
               lastDocReminderAt: now.toISOString() 
           });
-          
           await firestoreService.addLog(candidate.id, `Sent scheduled reminder (${pendingCount} docs pending)`);
        }
     }
