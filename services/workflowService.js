@@ -23,15 +23,20 @@ export const sendProvisionalOffer = async (candidateId, candidate) => {
   try {
     await ensureValidAccessToken();
     const htmlBody = buildProvisionalOfferEmail(candidate);
-    await firestoreService.updateCandidate(candidateId, { status: "Provisional Offer Sent" });
+    
+    await firestoreService.addLog(candidateId, "Preparing to send Provisional Offer...");
+    
     await gmailService.sendMail({
       to: candidate.email,
-      subject: "Provisional Offer - Mainstreamtek",
+      subject: `Provisional Offer: ${candidate.role} - ${candidate.name}`,
       html: htmlBody
     });
-    await firestoreService.addLog(candidateId, "Mail 1 (Provisional) Sent.");
+
+    await firestoreService.updateCandidate(candidateId, { status: "Provisional Offer Sent" });
+    await firestoreService.addLog(candidateId, "Provisional Offer Sent successfully.");
   } catch (err) {
     console.error("❌ Provisional email failed:", err);
+    await firestoreService.addLog(candidateId, `ERROR: Provisional email failed: ${err.message}`);
   }
 };
 
@@ -48,6 +53,7 @@ export const sendFormalOfferAndDocRequest = async (candidateId, candidate) => {
 
     if (!webViewLink) {
       try {
+        await firestoreService.addLog(candidateId, "Generating secure Drive Folder...");
         const folder = await driveService.createCandidateFolder(
           candidateId, 
           candidate.name, 
@@ -73,15 +79,16 @@ export const sendFormalOfferAndDocRequest = async (candidateId, candidate) => {
       driveFolderWebViewLink: webViewLink
     });
 
-    // Notify HR - Uses proper try/catch and sanitized names from our upgraded gmail service 
+    await firestoreService.addLog(candidateId, "Notifying Jamuna to upload NDAs...");
+    
     await gmailService.sendMail({
       to: "jamuna@mainstreamtek.com",
-      subject: `Action Required: Upload NDA, Beeline & PF Details for ${candidate.name}`,
+      subject: `Action Required: Upload NDA & Excels for ${candidate.name}`,
       html: hrHtml,
       skipCc: true 
     });
 
-    await firestoreService.addLog(candidateId, "Jamuna notified to upload NDA and Excel Sheets.");
+    await firestoreService.addLog(candidateId, "HR Notification sent successfully.");
 
   } catch (error) {
     console.error("❌ Error in HR notification workflow:", error);
@@ -97,15 +104,17 @@ export const resendMail = async (candidateId, mailNumber) => {
     await ensureValidAccessToken();
     switch (mailNumber) {
       case 1:
+        await firestoreService.addLog(candidateId, "Manual Resend Triggered: Provisional Offer");
         await gmailService.sendMail({ 
           to: candidate.email, 
-          subject: "Provisional Offer - Mainstreamtek", 
+          subject: `Provisional Offer: ${candidate.role} - ${candidate.name}`, 
           html: buildProvisionalOfferEmail(candidate)
         });
         break;
 
       case 2:
         if (candidate.status === "Waiting for HR NDA") {
+           await firestoreService.addLog(candidateId, "Manual Resend Triggered: HR Upload Reminder");
            const hrHtml = buildHRNotificationHtml(candidate);
            await gmailService.sendMail({
              to: "jamuna@mainstreamtek.com",
@@ -114,10 +123,11 @@ export const resendMail = async (candidateId, mailNumber) => {
              skipCc: true
            });
         } else if (candidate.status === "NDA & Docs Pending") {
+          await firestoreService.addLog(candidateId, "Manual Resend Triggered: Candidate Doc Reminder");
           const htmlReminder = buildCandidateDashboardHtml(candidate, candidate.docStatus);
           await gmailService.sendMail({ 
             to: candidate.email, 
-            subject: "Reminder: Onboarding Documents - Mainstreamtek", 
+            subject: `Reminder: Onboarding Documents - ${candidate.name}`, 
             html: htmlReminder,
             skipCc: true
           });
@@ -125,18 +135,21 @@ export const resendMail = async (candidateId, mailNumber) => {
         break;
 
       case 3:
+        await firestoreService.addLog(candidateId, "Manual Resend Triggered: Final Offer Letter");
         const pdf = await pdfService.generateFinalOffer(candidate);
         await gmailService.sendMailWithAttachments({
           to: candidate.email,
-          subject: "Final Offer Letter - Mainstreamtek",
+          subject: `Official Offer Documents - ${candidate.name}`,
           body: `Dear ${candidate.name},\n\nPlease find attached your final offer.`,
           attachments: [{ name: `offer_${candidate.name.replace(/\s+/g, '_')}.pdf`, buffer: pdf }]
         });
         break;
     }
+    await firestoreService.addLog(candidateId, `Successfully resent Mail ${mailNumber}.`);
     return { success: true };
   } catch (err) {
     console.error("❌ Resend failed:", err);
+    await firestoreService.addLog(candidateId, `Failed manual resend: ${err.message}`);
     return { success: false, message: err.message };
   }
 };

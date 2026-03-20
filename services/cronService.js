@@ -19,9 +19,8 @@ let isHourlyCronRunning = false;
 export const initDocumentReminderCron = () => {
   console.log(`⏰ Cron Job Active: Monitoring HR Uploads & Candidate Reminders.`);
 
-  // 1. FAST CHECK (EVERY MINUTE)
   cron.schedule("* * * * *", async () => {
-    if (isMinuteCronRunning) return; // Prevent cron overlap
+    if (isMinuteCronRunning) return; 
     isMinuteCronRunning = true;
     try {
       const candidates = await firestoreService.getAllCandidates();
@@ -42,9 +41,8 @@ export const initDocumentReminderCron = () => {
     }
   });
 
-  // 2. HOURLY CHECK
   cron.schedule("0 * * * *", async () => {
-    if (isHourlyCronRunning) return; // Prevent cron overlap
+    if (isHourlyCronRunning) return; 
     isHourlyCronRunning = true;
     try {
       const now = new Date();
@@ -68,7 +66,6 @@ export const initDocumentReminderCron = () => {
     }
   });
 
-  // 3. DAILY AUDIT REPORT
   cron.schedule("59 23 * * *", async () => {
     try { await performDailyFeatureAudit(); } catch (err) { console.error("Report Error:", err); }
   });
@@ -84,8 +81,9 @@ async function checkHRUpload(candidate) {
     if (ndaFile && beelineFile && pfFile) {
       console.log(`✅ All HR docs found for ${candidate.name}. Downloading & Sending...`);
       
-      // TEMPORARY STATUS: Lock it eagerly so the next minute's cron job ignores this candidate
+      // 1. Lock the candidate status immediately to prevent cron overlaps
       await firestoreService.updateCandidate(candidate.id, { status: "Processing HR Docs" });
+      await firestoreService.addLog(candidate.id, "HR docs detected. Preparing attachments...");
       
       try {
         const ndaBuffer = await driveService.getFileBuffer(ndaFile.id);
@@ -101,12 +99,6 @@ async function checkHRUpload(candidate) {
         const initialStatus = {};
         Object.keys(REQUIRED_DOCS_CONFIG).forEach(key => {
           initialStatus[key] = { name: REQUIRED_DOCS_CONFIG[key].name, uploaded: false, verified: false };
-        });
-        
-        await firestoreService.updateCandidate(candidate.id, {
-          status: "NDA & Docs Pending",
-          docStatus: initialStatus,
-          lastDocReminderAt: new Date().toISOString()
         });
 
         const emailBody = `
@@ -143,17 +135,28 @@ async function checkHRUpload(candidate) {
           </div>
         `;
         
+        // Ensure subject contains name to prevent Gmail Threading Confusion
+        const subjectLine = `Action Required: Onboarding Documents - ${candidate.name}`;
+        
         await gmailService.sendMailWithAttachments({
           to: candidate.email,
-          subject: "Action Required: NDA & Onboarding Documents - Mainstreamtek",
+          subject: subjectLine,
           body: emailBody,
           attachments: attachments
         });
         
-        await firestoreService.addLog(candidate.id, "Sent NDA, Beeline & PF sheets with detailed instructions.");
+        // 2. ONLY update status if email fully succeeds
+        await firestoreService.updateCandidate(candidate.id, {
+          status: "NDA & Docs Pending",
+          docStatus: initialStatus,
+          lastDocReminderAt: new Date().toISOString()
+        });
+        await firestoreService.addLog(candidate.id, "Successfully sent NDA & Excels with instructions.");
+
       } catch (err) {
-        console.error(`Error downloading/sending files for ${candidate.name}:`, err);
-        // ROLLBACK on Failure so cron retries downloading properly later
+        console.error(`Error sending files for ${candidate.name}:`, err.message);
+        await firestoreService.addLog(candidate.id, `ERROR sending NDA mail: ${err.message}. Will retry.`);
+        // 3. Rollback so cron retries on the next minute
         await firestoreService.updateCandidate(candidate.id, { status: "Waiting for HR NDA" });
       }
     }
@@ -189,7 +192,7 @@ async function processCandidateVerification(candidate, sendReminder = false) {
                 docsSubmissionNotified: true,
                 status: "Verification Pending"
             });
-            await firestoreService.addLog(candidate.id, "All documents uploaded. Notified Vidya & Day1AI.");
+            await firestoreService.addLog(candidate.id, "All documents uploaded. Notified HR.");
         }
         return; 
     }
@@ -200,9 +203,10 @@ async function processCandidateVerification(candidate, sendReminder = false) {
        const diffMins = (now - lastReminder) / 1000 / 60;
 
        if (diffMins > 45) {
+          await firestoreService.addLog(candidate.id, "Preparing to send reminder email...");
           await gmailService.sendMail({
               to: candidate.email,
-              subject: "Reminder: Pending Onboarding Documents",
+              subject: `Reminder: Pending Onboarding Documents - ${candidate.name}`,
               html: buildCandidateDashboardHtml(candidate, docStatus),
               skipCc: true
           });
@@ -211,7 +215,7 @@ async function processCandidateVerification(candidate, sendReminder = false) {
               status: "Docs Partially Uploaded",
               lastDocReminderAt: now.toISOString() 
           });
-          await firestoreService.addLog(candidate.id, `Sent scheduled reminder (${pendingCount} docs pending)`);
+          await firestoreService.addLog(candidate.id, `Successfully sent reminder (${pendingCount} docs pending).`);
        }
     }
   } catch (err) {
