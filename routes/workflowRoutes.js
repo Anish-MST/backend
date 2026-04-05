@@ -65,29 +65,49 @@ router.post("/update-doc-status", async (req, res) => {
  * Manually trigger the email workflow stages
  */
 router.post("/resend-mail", async (req, res) => {
-  const { candidateId, mailNumber } = req.body;
+  const { candidateId, mailType } = req.body; // Changed from mailNumber to mailType
 
   try {
     const candidate = await firestoreService.getCandidate(candidateId);
     if (!candidate) return res.status(404).json({ error: "Candidate not found" });
 
-    if (mailNumber === 1) {
+    if (mailType === 'provisional') {
       await gmailService.sendMail({
         to: candidate.email,
-        subject: `Reminder: Provisional Offer for ${candidate.role}`,
-        text: `Hi ${candidate.name}, we are waiting for your acceptance. Please reply to the original email.`
+        subject: `Provisional Offer - Mainstreamtek`,
+        html: buildProvisionalOfferEmail(candidate)
       });
-      await firestoreService.addLog(candidateId, "Resent Mail #1: Provisional Offer Reminder");
+      await firestoreService.addLog(candidateId, "Manual Email Triggered: Provisional Offer (Candidate)");
 
-    } else if (mailNumber === 2) {
+    } else if (mailType === 'hr_initial') {
       await sendFormalOfferAndDocRequest(candidateId, candidate);
-      await firestoreService.addLog(candidateId, "Resent Mail #2: Formal Offer & Drive Access Link");
+      await firestoreService.addLog(candidateId, "Manual Email Triggered: HR Drive Folder Setup (HR)");
+
+    } else if (mailType === 'hr_reminder') {
+      const hrHtml = buildHRNotificationHtml(candidate);
+      await gmailService.sendMail({
+        to: "jamuna@mainstreamtek.com",
+        subject: `REMINDER: Drop NDA & Excels for ${candidate.name}`,
+        html: hrHtml,
+        skipCc: true
+      });
+      await firestoreService.addLog(candidateId, "Manual Email Triggered: Reminder for Missing NDA (HR)");
+
+    } else if (mailType === 'candidate_docs') {
+      const htmlReminder = buildCandidateDashboardHtml(candidate, candidate.docStatus);
+      await gmailService.sendMail({
+        to: candidate.email,
+        subject: "Reminder: Onboarding Documents - Mainstreamtek",
+        html: htmlReminder,
+        skipCc: true
+      });
+      await firestoreService.addLog(candidateId, "Manual Email Triggered: Reminder for Missing Documents (Candidate)");
     }
 
-    res.json({ success: true, message: "Email resent successfully" });
+    res.json({ success: true, message: "Email triggered successfully" });
   } catch (err) {
     console.error("❌ Resend mail error:", err.message);
-    res.status(500).json({ error: "Failed to resend email" });
+    res.status(500).json({ error: "Failed to trigger email manually" });
   }
 });
 
