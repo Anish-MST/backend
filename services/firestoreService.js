@@ -92,3 +92,14 @@ export const getSystemLogs = async (fromDate) => {
     });
     return aggregatedLogs;
 };
+
+
+export const deleteCandidate = async (candidateId) => {
+  if (!candidateId) {
+    throw new Error("Candidate ID is required");
+  }
+
+  await candidatesCollection.doc(candidateId).delete();
+
+  return true;
+};
