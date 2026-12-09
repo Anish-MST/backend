@@ -12,21 +12,45 @@ export const HTML_SIGNATURE = `
 export const TEXT_SIGNATURE = `\n\nThanks & regards,\nDay1AI\nA Mainstreamtek Agentic AI initiative | Designed to think. Built to act.`;
 
 export function buildProvisionalOfferEmail(candidate) {
+
   const ctc = Number(candidate.salary || 0);
-  const fixedCtc = ctc / 12;
-  const employerPf = 1950;
-  const monthlyFixedGross = fixedCtc - employerPf;
-  const basic = monthlyFixedGross * 0.5;
-  const hra = basic * 0.4;
-  const specialAllowance = basic * 0.6;
-  const grossSalary = basic + hra + specialAllowance;
-  const employeePf = 1800;
+  const fixedCtc = Math.round(ctc / 12);
+
+  const basic = Math.round(fixedCtc * 0.50);
+  const hra = Math.round(basic * 0.50);
+
+  const pfWages = Math.min(basic, 25000);
+  const employerPf = Math.round(pfWages * 0.13);
+
+  const esiEligible = fixedCtc <= 21000;
+  const employerEsic = esiEligible ? Math.round(basic * 0.0325) : 0;
+
+  const monthlyFixedGross = fixedCtc - employerPf - employerEsic;
+  const conveyanceAllowance = monthlyFixedGross - basic - hra;
+
+  const grossSalary = monthlyFixedGross;
+
+  const employeePf = Math.round(pfWages * 0.12);
+  const vpf = 0;
+
+  const employeeEsic = esiEligible ? Math.round(basic * 0.0075) : 0;
+
   const professionalTax = 200;
-  const incomeTax = ctc > 1200000 ? Math.round(fixedCtc * 0.05) : 0;
-  const totalDeductions = employeePf + professionalTax + incomeTax;
+  const incomeTax = 0;
+
+  const totalDeductions =
+    employeePf + vpf + employeeEsic + professionalTax + incomeTax;
+
   const estimatedTakeHome = grossSalary - totalDeductions;
 
-  const fmt = (num) => Number(num).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const monthlyCtc = grossSalary + employerPf + employerEsic;
+  const yearlyCtc = monthlyCtc * 12;
+
+  const fmt = (num) => Number(num).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+
 
   function formatDOJ(dateString) {
     if (!dateString) return "To Be Confirmed";
@@ -76,9 +100,24 @@ export function buildProvisionalOfferEmail(candidate) {
           <th style="padding:10px; text-align:left;">Component</th>
           <th style="padding:10px; text-align:right;">Amount (₹)</th>
         </tr>
-        <tr><td style="padding:10px;">Fixed CTC (Monthly)</td><td style="padding:10px; text-align:right;">${fmt(fixedCtc)}</td></tr>
-        <tr><td style="padding:10px;">Gross Salary</td><td style="padding:10px; text-align:right;">${fmt(monthlyFixedGross)}</td></tr>
-        <tr><td style="padding:10px;">Employer PF</td><td style="padding:10px; text-align:right;">${fmt(employerPf)}</td></tr>
+        
+<tr><td style="padding:10px;">Fixed CTC (Monthly)</td><td style="padding:10px; text-align:right;">${fmt(fixedCtc)}</td></tr>
+<tr><td style="padding:10px;">Basic Allowance</td><td style="padding:10px; text-align:right;">${fmt(basic)}</td></tr>
+<tr><td style="padding:10px;">House Rent Allowance</td><td style="padding:10px; text-align:right;">${fmt(hra)}</td></tr>
+<tr><td style="padding:10px;">Conveyance Allowance</td><td style="padding:10px; text-align:right;">${fmt(conveyanceAllowance)}</td></tr>
+<tr><td style="padding:10px;">Gross Salary</td><td style="padding:10px; text-align:right;">${fmt(grossSalary)}</td></tr>
+<tr><td style="padding:10px;">Income Tax</td><td style="padding:10px; text-align:right;">${fmt(incomeTax)}</td></tr>
+<tr><td style="padding:10px;">Employees PF</td><td style="padding:10px; text-align:right;">${fmt(employeePf)}</td></tr>
+<tr><td style="padding:10px;">VPF</td><td style="padding:10px; text-align:right;">${fmt(vpf)}</td></tr>
+<tr><td style="padding:10px;">Employees ESI</td><td style="padding:10px; text-align:right;">${fmt(employeeEsic)}</td></tr>
+<tr><td style="padding:10px;">Professional Tax</td><td style="padding:10px; text-align:right;">${fmt(professionalTax)}</td></tr>
+<tr><td style="padding:10px;"><strong>Total Deductions</strong></td><td style="padding:10px; text-align:right;"><strong>${fmt(totalDeductions)}</strong></td></tr>
+<tr><td style="padding:10px;"><strong>Net Pay</strong></td><td style="padding:10px; text-align:right;"><strong>${fmt(estimatedTakeHome)}</strong></td></tr>
+<tr><td style="padding:10px;">Employer PF</td><td style="padding:10px; text-align:right;">${fmt(employerPf)}</td></tr>
+<tr><td style="padding:10px;">Employer ESIC</td><td style="padding:10px; text-align:right;">${fmt(employerEsic)}</td></tr>
+<tr><td style="padding:10px;"><strong>Monthly CTC</strong></td><td style="padding:10px; text-align:right;"><strong>${fmt(monthlyCtc)}</strong></td></tr>
+<tr><td style="padding:10px;"><strong>Yearly CTC</strong></td><td style="padding:10px; text-align:right;"><strong>${fmt(yearlyCtc)}</strong></td></tr>
+
       </table>
 
       <h3 style="color:#1A73E8;">Estimated Take-Home</h3>
