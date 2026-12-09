@@ -69,3 +69,25 @@ export const getCandidateById = async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 };
+
+export const removeCandidate = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const candidate = await firestoreService.getCandidate(id);
+
+    if (!candidate) {
+      return res.status(404).json({ error: "Candidate not found" });
+    }
+
+    await firestoreService.deleteCandidate(id);
+
+    res.status(200).json({
+      message: "Candidate deleted successfully"
+    });
+
+  } catch (error) {
+    console.error("Delete Candidate Error:", error.message);
+    res.status(500).json({ error: error.message });
+  }
+};
