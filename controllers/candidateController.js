@@ -77,13 +77,14 @@ export const removeCandidate = async (req, res) => {
     const candidate = await firestoreService.getCandidate(id);
 
     if (!candidate) {
-      return res.status(404).json({ error: "Candidate not found" });
+      return res.status(404).json({ error: 'Candidate not found' });
     }
 
     await firestoreService.deleteCandidate(id);
 
     res.status(200).json({
-      message: "Candidate deleted successfully"
+      message: 'Candidate deleted successfully',
+      candidateId: id
     });
 
   } catch (error) {
